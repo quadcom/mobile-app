@@ -15,7 +15,6 @@ import io.music_assistant.client.data.model.client.items.AppMediaItem
 import io.music_assistant.client.data.model.client.items.Genre
 import io.music_assistant.client.data.model.client.items.PodcastEpisode
 import io.music_assistant.client.data.model.client.items.RecommendationFolder
-import io.music_assistant.client.data.model.client.items.Track
 import io.music_assistant.client.data.model.client.pagePlayers
 import io.music_assistant.client.data.model.server.ServerUser
 import io.music_assistant.client.data.model.server.events.PlaylogUpdatedEvent
@@ -284,12 +283,10 @@ class HomeScreenViewModel(
             }
         }
 
-        // Listen to real-time library changes to refresh tracks already shown
-        // in the recommendations grid.
+        // Every item on Home follows live changes, not only tracks in the rows: an album or a shortcut that
+        // kept its old heart offered "Unlike" again after an unlike (Adrian, 2026-11-29, PLAN_MMA_37).
         viewModelScope.launch {
-            mediaItemRepository.itemChanges.collect { change ->
-                (change.item as? Track)?.let { updateRecommendationsIfNeeded(it, change) }
-            }
+            mediaItemRepository.itemChanges.collect { change -> updateShownItems(change) }
         }
 
         // A played state change moves an item into or out of the play-history rows. The wait
@@ -435,24 +432,19 @@ class HomeScreenViewModel(
         )
     }
 
-    private fun updateRecommendationsIfNeeded(changed: Track, change: MediaItemChange) {
+    private fun updateShownItems(change: MediaItemChange) {
         // Read-and-map inside the update lambda so a concurrent recommendations
         // write can never be clobbered with rows derived from a stale read.
         _state.update { state ->
-            val rows = (state.recommendations as? DataState.Data)?.data
-                ?: return@update state
-            val updated = rows.map { row ->
+            val rows = (state.recommendations as? DataState.Data)?.data?.map { row ->
                 val items = (row.items as? DataState.Data)?.data ?: return@map row
-                val updatedItems = items.map { item ->
-                    if (item is Track && item.hasAnyMappingFrom(changed)) {
-                        changed.withFavorite(change.favoriteAfter(item.favorite))
-                    } else {
-                        item
-                    }
-                }
-                row.copy(items = DataState.Data(updatedItems))
+                row.copy(items = DataState.Data(items.map { it.after(change) }))
             }
-            state.copy(recommendations = DataState.Data(updated))
+            val shortcuts = (state.shortcuts as? DataState.Data)?.data?.map { Shortcut(it.item.after(change)) }
+            state.copy(
+                recommendations = rows?.let { DataState.Data(it) } ?: state.recommendations,
+                shortcuts = shortcuts?.let { DataState.Data(it) } ?: state.shortcuts,
+            )
         }
     }
 
@@ -597,3 +589,16 @@ data class RecommendationRowState(
 
 private fun RecommendationFolder.isSameRow(other: RecommendationFolder): Boolean =
     itemId == other.itemId && provider == other.provider
+
+/**
+ * This item as [change] leaves it: the changed item with its favorite when both are the same item, else this
+ * item untouched. The type is compared too, because an album and a track can share an id on one provider.
+ */
+internal fun AppMediaItem.after(change: MediaItemChange): AppMediaItem {
+    val changed = change.item
+    return if (mediaType == changed.mediaType && hasAnyMappingFrom(changed)) {
+        changed.withFavorite(change.favoriteAfter(favorite))
+    } else {
+        this
+    }
+}
