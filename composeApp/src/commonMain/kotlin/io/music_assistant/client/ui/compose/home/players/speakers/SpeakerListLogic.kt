@@ -41,16 +41,20 @@ internal fun playingRoomIds(players: List<PlayerData>, bound: Map<String, String
         .map { it.playerId }
 
 /**
- * Append-only order of the top rows. A room keeps its place until it stops playing and is not
- * the active room; new ones go to the end, so switching the active room never reshuffles.
+ * Order of the top rows. A room keeps its place until it stops playing and is not the active room. A new room
+ * takes the place of one that just left, so picking another quiet room swaps it in place instead of one row
+ * leaving and another arriving at the end (Adrian, 2026-11-13: "the spacing kept and the new card phased in the
+ * kept spacing"; matches the web). Any other new rooms go to the end, so nothing reshuffles.
  */
 internal fun nextTopOrder(
     previous: List<String>,
     playingIds: List<String>,
     activeId: String,
 ): List<String> {
-    val keep = previous.filter { it in playingIds || it == activeId }
-    return keep + (playingIds + activeId).filter { it !in keep }.distinct()
+    val wanted = (playingIds + activeId).distinct()
+    val incoming = wanted.filter { it !in previous }.toMutableList()
+    val order = previous.mapNotNull { id -> if (id in wanted) id else incoming.removeFirstOrNull() }
+    return order + incoming
 }
 
 /** The members bound to [leader], sorted by name. */

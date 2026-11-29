@@ -55,6 +55,12 @@ class SpeakerListLogicTest {
     }
 
     @Test
+    fun aNewRoomTakesThePlaceOfOneThatLeft() {
+        assertEquals(listOf("k", "o"), nextTopOrder(listOf("k", "g"), listOf("k"), "o"))
+        assertEquals(listOf("o", "k"), nextTopOrder(listOf("g", "k"), listOf("k"), "o"))
+    }
+
+    @Test
     fun anIdleActiveRoomIsListed() {
         assertEquals(listOf("x"), nextTopOrder(emptyList(), emptyList(), "x"))
     }

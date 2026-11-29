@@ -3,9 +3,13 @@
 
 package io.music_assistant.client.ui.compose.home.players.speakers
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -61,7 +65,10 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 /** How long a group row takes to fade into, out of, or move within the top rows. */
-private const val GROUP_ROW_ANIM_MS = 500
+private const val GROUP_ROW_ANIM_MS = 700
+
+// A swap inside one top-row slot: the old room fades out, then the new one fades in.
+private const val SLOT_SWAP_MS = 350
 
 /**
  * The speaker list: a row per playing room (plus the active one) on top, then every room as a square
@@ -206,43 +213,58 @@ fun SpeakerListSheet(
             }
 
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(order, key = { "top:$it" }) { id ->
-                    val row = players.byId(id)
-                    if (row != null) {
-                        val groupColour = list?.ledColour(id)
-                        val members = membersOf(row, players, bound).filter { it.playerId !in topIds }
-                        // A real leader is a card too, first, so every speaker in the group shows; the
-                        // server's hidden virtual leader is no speaker, so it gets no card.
-                        val groupCards = if (groupColour != null && row.player.isListed) listOf(row) + members else members
-                        // Every top row fades and moves over 0.5 s ease-out, lone rooms too, so nothing
-                        // jumps (Adrian, 2026-11-13: "Slide and fade too"; groups since 2026-11-05).
-                        val rowSpec = tween<Float>(GROUP_ROW_ANIM_MS, easing = EaseOut)
-                        val placeSpec = tween<IntOffset>(GROUP_ROW_ANIM_MS, easing = EaseOut)
-                        Column(
-                            modifier = Modifier
-                                .animateItem(fadeInSpec = rowSpec, placementSpec = placeSpec, fadeOutSpec = rowSpec)
-                                .animateContentSize()
-                                .padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            PlayingRoomRow(
-                                item = row,
-                                active = id == activeId,
-                                onSelect = { onMoveToPlayer(id) },
-                                onOpenGroupEditor = { editorFor = id },
-                                onPlayPause = { onPlayerAction(id, PlayerAction.TogglePlayPause) },
-                                groupColour = groupColour,
-                            )
-                            if (groupCards.isNotEmpty()) {
-                                RoomGrid(Modifier.padding(start = 16.dp)) {
-                                    groupCards.forEach { member ->
-                                        key(member.playerId) {
-                                            RoomCard(
-                                                player = member,
-                                                tag = groupColour?.word(),
-                                                groupColour = groupColour,
-                                                onClick = if (member.isLocal) ({ phoneTimingFor = member.playerId }) else null,
-                                            )
+                // Rows are keyed by their slot, not their room: a room that takes another's slot fades out the
+                // old one and fades in on the same spot, so the space is kept (PLAN_MMA_38, like the web). A slot
+                // that really opens or closes slides and fades over 0.7 s ease-out (Adrian, 2026-11-13: "it might
+                // be a bit better if it were slower").
+                itemsIndexed(order, key = { index, _ -> "top:$index" }) { _, slotId ->
+                    val rowSpec = tween<Float>(GROUP_ROW_ANIM_MS, easing = EaseOut)
+                    val placeSpec = tween<IntOffset>(GROUP_ROW_ANIM_MS, easing = EaseOut)
+                    AnimatedContent(
+                        targetState = slotId,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = rowSpec,
+                            placementSpec = placeSpec,
+                            fadeOutSpec = rowSpec,
+                        ),
+                        transitionSpec = {
+                            fadeIn(tween(SLOT_SWAP_MS, delayMillis = SLOT_SWAP_MS)) togetherWith
+                                fadeOut(tween(SLOT_SWAP_MS))
+                        },
+                        label = "top-slot",
+                    ) { id ->
+                        val row = players.byId(id)
+                        if (row != null) {
+                            val groupColour = list?.ledColour(id)
+                            val members = membersOf(row, players, bound).filter { it.playerId !in topIds }
+                            // A real leader is a card too, first, so every speaker in the group shows; the
+                            // server's hidden virtual leader is no speaker, so it gets no card.
+                            val groupCards = if (groupColour != null && row.player.isListed) listOf(row) + members else members
+                            Column(
+                                modifier = Modifier
+                                    .animateContentSize()
+                                    .padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                PlayingRoomRow(
+                                    item = row,
+                                    active = id == activeId,
+                                    onSelect = { onMoveToPlayer(id) },
+                                    onOpenGroupEditor = { editorFor = id },
+                                    onPlayPause = { onPlayerAction(id, PlayerAction.TogglePlayPause) },
+                                    groupColour = groupColour,
+                                )
+                                if (groupCards.isNotEmpty()) {
+                                    RoomGrid(Modifier.padding(start = 16.dp)) {
+                                        groupCards.forEach { member ->
+                                            key(member.playerId) {
+                                                RoomCard(
+                                                    player = member,
+                                                    tag = groupColour?.word(),
+                                                    groupColour = groupColour,
+                                                    onClick = if (member.isLocal) ({ phoneTimingFor = member.playerId }) else null,
+                                                )
+                                            }
                                         }
                                     }
                                 }
